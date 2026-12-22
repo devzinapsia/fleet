@@ -1,6 +1,6 @@
 {
     "name": "Responsables múltiples y aviso de vencimiento de contratos de flota",
-    "version": "19.0.1.0.0",
+    "version": "20.0.1.0.0",
     "summary": "Permite cargar responsables adicionales en los contratos de "
     "vehículos y les avisa por correo antes del vencimiento.",
     "author": "Zinapsia",

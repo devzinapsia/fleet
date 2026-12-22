@@ -132,21 +132,17 @@ class FleetVehicleLogContract(models.Model):
 
     @api.model
     def _get_expiry_notice_days(self):
-        value = (
-            self.env["ir.config_parameter"].sudo().get_param(EXPIRY_NOTICE_DAYS_PARAM)
+        # The default applies when it was never saved from the settings yet.
+        days = (
+            self.env["ir.config_parameter"]
+            .sudo()
+            .get_int(EXPIRY_NOTICE_DAYS_PARAM, DEFAULT_EXPIRY_NOTICE_DAYS)
         )
-        if not value:
-            # Never saved from the settings yet.
-            return DEFAULT_EXPIRY_NOTICE_DAYS
-        try:
-            days = int(value)
-        except (TypeError, ValueError):
-            days = DEFAULT_EXPIRY_NOTICE_DAYS
         if not MIN_EXPIRY_NOTICE_DAYS <= days <= MAX_EXPIRY_NOTICE_DAYS:
             _logger.warning(
                 "Invalid %s value %r, using %s instead.",
                 EXPIRY_NOTICE_DAYS_PARAM,
-                value,
+                days,
                 DEFAULT_EXPIRY_NOTICE_DAYS,
             )
             days = DEFAULT_EXPIRY_NOTICE_DAYS

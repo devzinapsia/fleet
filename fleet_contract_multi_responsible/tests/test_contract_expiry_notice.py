@@ -1,3 +1,4 @@
+from base64 import b64decode
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -6,9 +7,10 @@ from freezegun import freeze_time
 from odoo import Command
 from odoo.exceptions import ValidationError
 from odoo.tests import TransactionCase, new_test_user, tagged
-from odoo.tools import format_date
+from odoo.tools import BinaryBytes, format_date, mute_logger
 
 from odoo.addons.fleet_contract_multi_responsible.models.fleet_vehicle_log_contract import (
+    DEFAULT_EXPIRY_NOTICE_DAYS,
     EXPIRY_NOTICE_DAYS_PARAM,
 )
 
@@ -18,8 +20,10 @@ TODAY = date(2026, 3, 10)
 # 12:00 UTC is 09:00 in Buenos Aires: same calendar day in both timezones.
 NOW = "2026-03-10 12:00:00"
 # 1x1 transparent PNG, so the company does not use Odoo's default logo.
-PNG_1PX = (
-    b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+PNG_1PX = BinaryBytes(
+    b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    )
 )
 
 
@@ -36,7 +40,7 @@ class TestContractExpiryNotice(TransactionCase):
         # Distinct date formats, to check each email uses its recipient's one.
         cls.env["res.lang"]._lang_get("es_AR").date_format = "%d/%m/%Y"
         cls.env["res.lang"]._lang_get("en_US").date_format = "%m/%d/%Y"
-        cls.env["ir.config_parameter"].sudo().set_param(EXPIRY_NOTICE_DAYS_PARAM, 5)
+        cls.env["ir.config_parameter"].sudo().set_int(EXPIRY_NOTICE_DAYS_PARAM, 5)
         cls.Contract = cls.env["fleet.vehicle.log.contract"]
 
         cls.company = cls.env.company
@@ -183,8 +187,12 @@ class TestContractExpiryNotice(TransactionCase):
             "past date": self._create_contract(-1),
             "no date": self._create_contract(None),
             "closed": self._create_contract(2, state="closed"),
-            "expired": self._create_contract(2, state="expired"),
+            "expired": self._create_contract(2),
+            "done": self._create_contract(2),
         }
+        # Fleet sets the status from the dates on create, so force these ones.
+        not_notified["expired"].action_expire()
+        not_notified["done"].action_done()
         self._run_cron()
         for days, contract in notified.items():
             self.assertEqual(len(self._mails(contract)), 2, f"{days} days left")
@@ -223,7 +231,7 @@ class TestContractExpiryNotice(TransactionCase):
         contract = self._create_contract(8)
         self._run_cron()
         self.assertFalse(self._mails(contract))
-        self.env["ir.config_parameter"].sudo().set_param(EXPIRY_NOTICE_DAYS_PARAM, 10)
+        self.env["ir.config_parameter"].sudo().set_int(EXPIRY_NOTICE_DAYS_PARAM, 10)
         self._run_cron()
         self.assertEqual(len(self._mails(contract)), 2)
 
@@ -235,6 +243,34 @@ class TestContractExpiryNotice(TransactionCase):
         for days in (1, 60):
             Settings.create({"fleet_contract_expiry_notice_days": days}).execute()
             self.assertEqual(self.Contract._get_expiry_notice_days(), days)
+
+    def test_parameter_default_when_missing_or_invalid(self):
+        params = self.env["ir.config_parameter"].sudo()
+        params.search([("key", "=", EXPIRY_NOTICE_DAYS_PARAM)]).unlink()
+        self.assertEqual(self.Contract._get_expiry_notice_days(), DEFAULT_EXPIRY_NOTICE_DAYS)
+        with mute_logger(LOGGER, "odoo.addons.base.models.ir_config_parameter"):
+            for value in ("abc", "0", "61"):
+                params.set_str(EXPIRY_NOTICE_DAYS_PARAM, value)
+                self.assertEqual(
+                    self.Contract._get_expiry_notice_days(), DEFAULT_EXPIRY_NOTICE_DAYS, value
+                )
+
+    def test_views_show_the_fields(self):
+        for model, xmlid, view_type, field in (
+            (self.Contract, "fleet.fleet_vehicle_log_contract_view_form", "form", "additional_responsible_ids"),
+            (self.Contract, "fleet.fleet_vehicle_log_contract_view_form", "form", "expiry_notice_sent_on"),
+            (self.Contract, "fleet.fleet_vehicle_log_contract_view_tree", "list", "additional_responsible_ids"),
+            (self.Contract, "fleet.fleet_vehicle_log_contract_view_search", "search", "additional_responsible_ids"),
+            (
+                self.env["res.config.settings"],
+                "base.res_config_settings_view_form",
+                "form",
+                "fleet_contract_expiry_notice_days",
+            ),
+        ):
+            with self.subTest(view=xmlid, field=field):
+                view = model.get_view(self.env.ref(xmlid).id, view_type)
+                self.assertIn(f'name="{field}"', view["arch"])
 
     # ------------------------------------------------------------------
     # Email content

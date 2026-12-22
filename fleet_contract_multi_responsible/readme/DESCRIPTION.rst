@@ -20,8 +20,8 @@ Notice rule
 A contract is notified when **all** of these conditions are met:
 
 * it has an expiration date;
-* its status is **Running** (``open``). New, expired and cancelled
-  contracts are never notified;
+* its status is **Running** (``open``). New, expired, done and
+  closed contracts are never notified;
 * its expiration date is between today and *N* days from today, both
   included, *N* being the **Contract expiry notice (days before)** setting
   (5 by default). "Today" is computed in the timezone of the contract's
